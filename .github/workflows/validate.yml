@@ -1,0 +1,176 @@
+name: Validate Observability Stack
+
+on:
+  pull_request:
+    paths:
+      - 'local/**'
+      - 'production/**'
+      - 'dashboards/**'
+      - 'alerting/**'
+      - 'otel-collector/**'
+      - '.github/workflows/validate.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'local/**'
+      - 'production/**'
+      - 'dashboards/**'
+      - 'alerting/**'
+      - 'otel-collector/**'
+
+permissions:
+  contents: read
+  pull-requests: write
+  security-events: write
+
+env:
+  HELM_VERSION: "3.14.4"
+  KUBECONFORM_VERSION: "0.6.7"
+  JSONNET_VERSION: "0.20.0"
+  PROMTOOL_VERSION: "2.52.0"
+
+jobs:
+  helm-lint:
+    name: Helm Lint & Template
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - name: Add Helm Repos
+        run: |
+          helm repo add grafana https://grafana.github.io/helm-charts
+          helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+          helm repo add open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts
+          helm repo update
+
+      - name: Lint Production Values
+        run: |
+          for f in production/values/*.yaml; do
+            chart=$(basename "$f" .yaml)
+            case $chart in
+              kube-prometheus-stack) helm lint prometheus-community/kube-prometheus-stack -f "$f" ;;
+              mimir) helm lint grafana/mimir-distributed -f "$f" ;;
+              loki) helm lint grafana/loki-distributed -f "$f" ;;
+              tempo) helm lint grafana/tempo-distributed -f "$f" ;;
+              pyroscope) helm lint grafana/pyroscope -f "$f" ;;
+              otel-collector) helm lint open-telemetry/opentelemetry-collector -f "$f" ;;
+              grafana) helm lint grafana/grafana -f "$f" ;;
+            esac || exit 1
+          done
+
+      - name: Template Production Values (dry-run)
+        run: |
+          for f in production/values/*.yaml; do
+            chart=$(basename "$f" .yaml)
+            case $chart in
+              kube-prometheus-stack) helm template test prometheus-community/kube-prometheus-stack -f "$f" --namespace monitoring > /dev/null ;;
+              mimir) helm template test grafana/mimir-distributed -f "$f" --namespace monitoring > /dev/null ;;
+              loki) helm template test grafana/loki-distributed -f "$f" --namespace monitoring > /dev/null ;;
+              tempo) helm template test grafana/tempo-distributed -f "$f" --namespace monitoring > /dev/null ;;
+              pyroscope) helm template test grafana/pyroscope -f "$f" --namespace monitoring > /dev/null ;;
+              otel-collector) helm template test open-telemetry/opentelemetry-collector -f "$f" --namespace monitoring > /dev/null ;;
+              grafana) helm template test grafana/grafana -f "$f" --namespace monitoring > /dev/null ;;
+            esac || exit 1
+          done
+
+  kubeconform:
+    name: Kubeconform (K8s Manifest Validation)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Kubeconform
+        run: |
+          curl -sSL "https://github.com/yannh/kubeconform/releases/download/v${{ env.KUBECONFORM_VERSION }}/kubeconform-linux-amd64.tar.gz" | tar xz
+          sudo mv kubeconform /usr/local/bin/
+
+      - name: Validate Templated Manifests
+        run: |
+          # Template all production charts and validate
+          for f in production/values/*.yaml; do
+            chart=$(basename "$f" .yaml)
+            case $chart in
+              kube-prometheus-stack) helm template test prometheus-community/kube-prometheus-stack -f "$f" --namespace monitoring ;;
+              mimir) helm template test grafana/mimir-distributed -f "$f" --namespace monitoring ;;
+              loki) helm template test grafana/loki-distributed -f "$f" --namespace monitoring ;;
+              tempo) helm template test grafana/tempo-distributed -f "$f" --namespace monitoring ;;
+              pyroscope) helm template test grafana/pyroscope -f "$f" --namespace monitoring ;;
+              otel-collector) helm template test open-telemetry/opentelemetry-collector -f "$f" --namespace monitoring ;;
+              grafana) helm template test grafana/grafana -f "$f" --namespace monitoring ;;
+            esac | kubeconform -strict -ignore-missing-schemas -kubernetes-version 1.29.0 -summary || exit 1
+          done
+
+  jsonnet:
+    name: Jsonnet/Grafonnet Format & Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Jsonnet
+        run: |
+          curl -sSL "https://github.com/google/go-jsonnet/releases/download/v${{ env.JSONNET_VERSION }}/go-jsonnet_${{ env.JSONNET_VERSION }}_linux_amd64.tar.gz" | tar xz
+          sudo mv jsonnet jsonnetfmt /usr/local/bin/
+
+      - name: Format Check
+        run: |
+          find dashboards -name "*.jsonnet" -exec jsonnetfmt --test {} \; || exit 1
+
+      - name: Lint (basic syntax)
+        run: |
+          find dashboards -name "*.jsonnet" -exec jsonnet {} \; > /dev/null || exit 1
+
+  promtool:
+    name: Promtool Test Rules
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Promtool
+        run: |
+          curl -sSL "https://github.com/prometheus/prometheus/releases/download/v${{ env.PROMTOOL_VERSION }}/prometheus-${{ env.PROMTOOL_VERSION }}.linux-amd64.tar.gz" | tar xz
+          sudo mv prometheus-${{ env.PROMTOOL_VERSION }}.linux-amd64/promtool /usr/local/bin/
+
+      - name: Test Alerting Rules
+        run: |
+          promtool test rules alerting/rules/*.yaml || exit 1
+
+      - name: Check Rule Syntax
+        run: |
+          promtool check rules alerting/rules/*.yaml || exit 1
+
+  otel-collector:
+    name: OTEL Collector Config Validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup OTEL Collector
+        run: |
+          curl -sSL "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/cmd%2Fotelcol-contrib%2Fv0.110.0/otelcol-contrib_0.110.0_linux_amd64.tar.gz" | tar xz
+          sudo mv otelcol-contrib /usr/local/bin/
+
+      - name: Validate OTEL Collector Config
+        run: |
+          otelcol-contrib --config=otel-collector/config.yaml --dry-run || exit 1
+
+  yamllint:
+    name: YAML Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run yamllint
+        run: |
+          pip install yamllint -q
+          yamllint -c .yamllint.yaml . || exit 1

@@ -1,0 +1,190 @@
+# OpenTelemetry Collector Configuration
+# Pipeline unificado: Metrics, Logs, Traces, Profiles
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+  
+  prometheus:
+    config:
+      scrape_configs:
+        - job_name: 'kubernetes-apiservers'
+          kubernetes_sd_configs:
+            - role: endpoints
+          scheme: https
+          tls_config:
+            ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+          bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+          relabel_configs:
+            - source_labels: [__meta_kubernetes_namespace, __meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
+              action: keep
+              regex: default;kubernetes;https
+
+        - job_name: 'kubernetes-nodes'
+          kubernetes_sd_configs:
+            - role: node
+          scheme: https
+          tls_config:
+            ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+          bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+          relabel_configs:
+            - action: labelmap
+              regex: __meta_kubernetes_node_label_(.+)
+
+        - job_name: 'kubernetes-pods'
+          kubernetes_sd_configs:
+            - role: pod
+          relabel_configs:
+            - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+              action: keep
+              regex: true
+            - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+              action: replace
+              target_label: __metrics_path__
+              regex: (.+)
+            - source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
+              action: replace
+              regex: ([^:]+)(?::\d+)?;(\d+)
+              replacement: $1:$2
+              target_label: __address__
+            - action: labelmap
+              regex: __meta_kubernetes_pod_label_(.+)
+            - source_labels: [__meta_kubernetes_namespace]
+              action: replace
+              target_label: kubernetes_namespace
+            - source_labels: [__meta_kubernetes_pod_name]
+              action: replace
+              target_label: kubernetes_pod_name
+
+  k8s_events:
+    auth_type: serviceAccount
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 1500
+    spike_limit_mib: 512
+
+  batch:
+    timeout: 10s
+    send_batch_max_size: 1024
+
+  k8sattributes:
+    auth_type: serviceAccount
+    extract:
+      metadata:
+        - k8s.pod.name
+        - k8s.pod.uid
+        - k8s.namespace.name
+        - k8s.deployment.name
+        - k8s.statefulset.name
+        - k8s.daemonset.name
+        - k8s.job.name
+        - k8s.cronjob.name
+        - k8s.container.name
+      labels:
+        - tag_keys:
+            - app
+            - version
+            - environment
+            - team
+      annotations:
+        - tag_keys:
+            - description
+            - owner
+
+  transform:
+    metric_statements:
+      - context: metric
+        statements:
+          - set(attributes["k8s.cluster.name"], "production") where attributes["k8s.cluster.name"] == ""
+    log_statements:
+      - context: log
+        statements:
+          - set(attributes["trace_id"], trace_id)
+          - set(attributes["span_id"], span_id)
+          - set(attributes["trace_flags"], trace_flags)
+          - set(attributes["k8s.cluster.name"], "production") where attributes["k8s.cluster.name"] == ""
+
+  tailsampling:
+    decision_wait: 30s
+    num_traces: 50000
+    expected_new_traces_per_sec: 1000
+    policy:
+      - name: always-sample-errors
+        type: string_attribute
+        string_attribute:
+          key: status.code
+          values: ["ERROR", "5xx"]
+      - name: sample-latency
+        type: latency
+        latency:
+          threshold_ms: 500
+      - name: probabilistic
+        type: probabilistic
+        probabilistic:
+          sampling_percentage: 10
+
+  resource:
+    attributes:
+      - key: service.namespace
+        value: "platform"
+        action: upsert
+      - key: deployment.environment
+        value: "production"
+        action: upsert
+
+exporters:
+  prometheusremotewrite:
+    endpoint: "http://mimir-distributor.monitoring.svc.cluster.local:9009/api/v1/push"
+    headers:
+      Authorization: "Bearer ${MIMIR_TOKEN}"
+    resource_to_telemetry_conversion:
+      enabled: true
+
+  loki:
+    endpoint: "http://loki-gateway.monitoring.svc.cluster.local:80/api/v1/push"
+    labels:
+      attributes:
+        - k8s.namespace.name
+        - k8s.pod.name
+        - k8s.container.name
+        - k8s.deployment.name
+        - severity
+
+  otlphttp/tempo:
+    endpoint: "http://tempo-distributor.monitoring.svc.cluster.local:4318/v1/traces"
+    headers:
+      Authorization: "Bearer ${TEMPO_TOKEN}"
+
+  otlphttp/pyroscope:
+    endpoint: "http://pyroscope.monitoring.svc.cluster.local:4040"
+    headers:
+      Authorization: "Bearer ${PYROSCOPE_TOKEN}"
+
+  debug:
+    verbosity: detailed
+
+service:
+  extensions: [health_check, pprof, zpages]
+  pipelines:
+    metrics:
+      receivers: [otlp, prometheus]
+      processors: [memory_limiter, k8sattributes, transform, batch, resource]
+      exporters: [prometheusremotewrite, debug]
+    logs:
+      receivers: [otlp, k8s_events]
+      processors: [memory_limiter, k8sattributes, transform, batch, resource]
+      exporters: [loki, debug]
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, k8sattributes, tailsampling, batch, resource]
+      exporters: [otlphttp/tempo, debug]
+    profiles:
+      receivers: [otlp]
+      processors: [memory_limiter, k8sattributes, batch, resource]
+      exporters: [otlphttp/pyroscope, debug]

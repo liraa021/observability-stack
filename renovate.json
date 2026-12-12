@@ -1,0 +1,51 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    ":enableVulnerabilityAlerts"
+  ],
+  "packageRules": [
+    {
+      "description": "Grafana Stack Helm charts - group together",
+      "matchManagers": ["helmv3"],
+      "matchPackageNames": ["kube-prometheus-stack", "mimir-distributed", "loki-distributed", "tempo-distributed", "pyroscope", "grafana", "opentelemetry-collector", "alloy"],
+      "groupName": "grafana-stack-helm",
+      "schedule": ["after 10pm on monday"],
+      "automerge": false
+    },
+    {
+      "description": "Helm patch updates - auto-merge",
+      "matchManagers": ["helmv3"],
+      "matchUpdateTypes": ["patch"],
+      "automerge": true,
+      "automergeType": "pr",
+      "platformAutomerge": true
+    },
+    {
+      "description": "GitHub Actions - pin to SHA",
+      "matchManagers": ["github-actions"],
+      "schedule": ["after 10pm on sunday"],
+      "automerge": true,
+      "automergeType": "pr",
+      "platformAutomerge": true
+    },
+    {
+      "description": "Jsonnet/Grafonnet libraries",
+      "matchPackageNames": ["grafonnet", "jsonnet", "kube-libsonnet"],
+      "automerge": true
+    }
+  ],
+  "helmv3": {
+    "fileMatch": ["**/Chart.yaml", "**/Chart.yml", "production/values/**/*.yaml", "local/values/**/*.yaml"]
+  },
+  "github-actions": {
+    "fileMatch": [".github/workflows/**/*.yml", ".github/workflows/**/*.yaml"]
+  },
+  "dockerfile": {
+    "fileMatch": ["**/Dockerfile", "**/Dockerfile.*"]
+  },
+  "prCreation": "not-pending",
+  "branchPrefix": "renovate/",
+  "commitMessagePrefix": "chore(deps): ",
+  "labels": ["dependencies", "renovate", "observability"]
+}

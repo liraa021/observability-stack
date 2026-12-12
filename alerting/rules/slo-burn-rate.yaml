@@ -1,0 +1,143 @@
+# SLO-based Alerting Rules — Multi-Window, Multi-Burn-Rate (Google SRE)
+# Baseado em: https://sre.google/workbook/alerting-on-slos/
+
+groups:
+  - name: slo-burn-rate
+    interval: 30s
+    rules:
+      # ============================================================
+      # API Latency SLO: p99 < 500ms, 99.9% (30d rolling)
+      # ============================================================
+      - alert: APILatencyHighBurnRate1h
+        expr: |
+          (
+            (1 - sum(rate(http_request_duration_seconds_bucket{handler=~"api.*",le="0.5"}[30d])) / sum(rate(http_request_duration_seconds_bucket{handler=~"api.*"}[30d])))
+            /
+            (1 - 0.999)
+          ) > 2
+          and
+          (
+            (1 - sum(rate(http_request_duration_seconds_bucket{handler=~"api.*",le="0.5"}[1h])) / sum(rate(http_request_duration_seconds_bucket{handler=~"api.*"}[1h])))
+            /
+            (1 - 0.999)
+          ) > 2
+        for: 2m
+        labels:
+          severity: page
+          slo: api-latency-p99
+          team: backend
+        annotations:
+          summary: "High burn rate (1h window) for API Latency SLO"
+          description: "Error budget consumption > 2x in last 1h. Current burn rate: {{ $value | humanizePercentage }}"
+          runbook_url: "https://github.com/liraa021/observability-stack/docs/runbooks/high-burn-rate.md"
+
+      - alert: APILatencyHighBurnRate6h
+        expr: |
+          (
+            (1 - sum(rate(http_request_duration_seconds_bucket{handler=~"api.*",le="0.5"}[30d])) / sum(rate(http_request_duration_seconds_bucket{handler=~"api.*"}[30d])))
+            /
+            (1 - 0.999)
+          ) > 10
+          and
+          (
+            (1 - sum(rate(http_request_duration_seconds_bucket{handler=~"api.*",le="0.5"}[6h])) / sum(rate(http_request_duration_seconds_bucket{handler=~"api.*"}[6h])))
+            /
+            (1 - 0.999)
+          ) > 10
+        for: 15m
+        labels:
+          severity: ticket
+          slo: api-latency-p99
+          team: backend
+        annotations:
+          summary: "Elevated burn rate (6h window) for API Latency SLO"
+          description: "Error budget consumption > 10x in last 6h. Consider investigation."
+          runbook_url: "https://github.com/liraa021/observability-stack/docs/runbooks/elevated-burn-rate.md"
+
+      - alert: APILatencyHighBurnRate1d
+        expr: |
+          (
+            (1 - sum(rate(http_request_duration_seconds_bucket{handler=~"api.*",le="0.5"}[30d])) / sum(rate(http_request_duration_seconds_bucket{handler=~"api.*"}[30d])))
+            /
+            (1 - 0.999)
+          ) > 10
+          and
+          (
+            (1 - sum(rate(http_request_duration_seconds_bucket{handler=~"api.*",le="0.5"}[1d])) / sum(rate(http_request_duration_seconds_bucket{handler=~"api.*"}[1d])))
+            /
+            (1 - 0.999)
+          ) > 10
+        for: 1h
+        labels:
+          severity: ticket
+          slo: api-latency-p99
+          team: backend
+        annotations:
+          summary: "Sustained burn rate (1d window) for API Latency SLO"
+          description: "Error budget consumption > 10x in last 24h. Plan mitigation."
+          runbook_url: "https://github.com/liraa021/observability-stack/docs/runbooks/sustained-burn-rate.md"
+
+      # ============================================================
+      # API Availability SLO: 99.95% success rate (30d rolling)
+      # ============================================================
+      - alert: APIAvailabilityHighBurnRate1h
+        expr: |
+          (
+            (1 - sum(rate(http_requests_total{handler=~"api.*",code!~"5.."}[30d])) / sum(rate(http_requests_total{handler=~"api.*"}[30d])))
+            /
+            (1 - 0.9995)
+          ) > 2
+          and
+          (
+            (1 - sum(rate(http_requests_total{handler=~"api.*",code!~"5.."}[1h])) / sum(rate(http_requests_total{handler=~"api.*"}[1h])))
+            /
+            (1 - 0.9995)
+          ) > 2
+        for: 2m
+        labels:
+          severity: page
+          slo: api-availability
+          team: backend
+        annotations:
+          summary: "High burn rate (1h window) for API Availability SLO"
+          description: "Error budget consumption > 2x in last 1h. 5xx rate elevated."
+          runbook_url: "https://github.com/liraa021/observability-stack/docs/runbooks/high-burn-rate.md"
+
+      - alert: APIAvailabilityHighBurnRate6h
+        expr: |
+          (
+            (1 - sum(rate(http_requests_total{handler=~"api.*",code!~"5.."}[30d])) / sum(rate(http_requests_total{handler=~"api.*"}[30d])))
+            /
+            (1 - 0.9995)
+          ) > 10
+          and
+          (
+            (1 - sum(rate(http_requests_total{handler=~"api.*",code!~"5.."}[6h])) / sum(rate(http_requests_total{handler=~"api.*"}[6h])))
+            /
+            (1 - 0.9995)
+          ) > 10
+        for: 15m
+        labels:
+          severity: ticket
+          slo: api-availability
+          team: backend
+        annotations:
+          summary: "Elevated burn rate (6h window) for API Availability SLO"
+          description: "Error budget consumption > 10x in last 6h."
+
+      # ============================================================
+      # Generic SLO Burn Rate Template (para outros serviços)
+      # ============================================================
+      # Para usar: crie recording rules com prefixo `slo:<service>:<sli>:ratio:<window>`
+      # Exemplo:
+      #   - record: slo:orderservice:latency:ratio:30d
+      #     expr: sum(rate(http_request_duration_seconds_bucket{service="orderservice",le="0.3"}[30d])) / sum(rate(http_request_duration_seconds_bucket{service="orderservice"}[30d]))
+      #   - record: slo:orderservice:latency:ratio:1h
+      #     expr: sum(rate(http_request_duration_seconds_bucket{service="orderservice",le="0.3"}[1h])) / sum(rate(http_request_duration_seconds_bucket{service="orderservice"}[1h]))
+      #
+      # Então o alerta genérico:
+      # - alert: SLOHighBurnRate
+      #   expr: |
+      #     (1 - slo:{{service}}:{{sli}}:ratio:30d) / (1 - {{target}}) > 2
+      #     and
+      #     (1 - slo:{{service}}:{{sli}}:ratio:1h) / (1 - {{target}}) > 2

@@ -1,0 +1,387 @@
+# Kubernetes Alerting Rules
+# Baseado em kube-prometheus-stack + custom rules para produção
+
+groups:
+  - name: kubernetes-apps
+    interval: 30s
+    rules:
+      # ============================================================
+      # Workload Health
+      # ============================================================
+      - alert: KubePodCrashLooping
+        expr: |
+          rate(kube_pod_container_status_restarts_total[15m]) > 0
+        for: 5m
+        labels:
+          severity: page
+          category: workload
+        annotations:
+          summary: "Pod {{ $labels.namespace }}/{{ $labels.pod }} crash looping"
+          description: "Container {{ $labels.container }} restarted {{ $value | humanize }} times in last 15m"
+          runbook_url: "https://github.com/liraa021/observability-stack/docs/runbooks/pod-crashloop.md"
+
+      - alert: KubePodNotReady
+        expr: |
+          kube_pod_status_ready{condition="true"} == 0
+        for: 15m
+        labels:
+          severity: ticket
+          category: workload
+        annotations:
+          summary: "Pod {{ $labels.namespace }}/{{ $labels.pod }} not ready for 15m"
+          description: "Pod has been in NotReady state for more than 15 minutes"
+
+      - alert: KubeDeploymentReplicasMismatch
+        expr: |
+          kube_deployment_status_replicas_available != kube_deployment_spec_replicas
+        for: 15m
+        labels:
+          severity: ticket
+          category: workload
+        annotations:
+          summary: "Deployment {{ $labels.namespace }}/{{ $labels.deployment }} replica mismatch"
+          description: "Available replicas ({{ $value | humanize }}) != desired replicas"
+
+      - alert: KubeDeploymentGenerationMismatch
+        expr: |
+          kube_deployment_status_observed_generation != kube_deployment_metadata_generation
+        for: 15m
+        labels:
+          severity: ticket
+          category: workload
+        annotations:
+          summary: "Deployment {{ $labels.namespace }}/{{ $labels.deployment }} generation mismatch"
+          description: "Deployment not rolled out to latest generation"
+
+      - alert: KubeStatefulSetReplicasMismatch
+        expr: |
+          kube_statefulset_status_replicas_ready != kube_statefulset_spec_replicas
+        for: 15m
+        labels:
+          severity: ticket
+          category: workload
+        annotations:
+          summary: "StatefulSet {{ $labels.namespace }}/{{ $labels.statefulset }} replica mismatch"
+          description: "Ready replicas ({{ $value | humanize }}) != desired replicas"
+
+      - alert: KubeDaemonSetRolloutStuck
+        expr: |
+          kube_daemonset_status_number_ready / kube_daemonset_status_desired_number_scheduled < 1
+        for: 15m
+        labels:
+          severity: ticket
+          category: workload
+        annotations:
+          summary: "DaemonSet {{ $labels.namespace }}/{{ $labels.daemonset }} rollout stuck"
+          description: "Only {{ $value | humanizePercentage }} of desired pods ready"
+
+      # ============================================================
+      # Resource Usage (OOM, CPU Throttling)
+      # ============================================================
+      - alert: KubePodOOMKilled
+        expr: |
+          kube_pod_container_status_last_terminated_reason{reason="OOMKilled"} == 1
+        for: 0m
+        labels:
+          severity: page
+          category: resource
+        annotations:
+          summary: "Pod {{ $labels.namespace }}/{{ $labels.pod }} OOM killed"
+          description: "Container {{ $labels.container }} killed due to Out Of Memory"
+          runbook_url: "https://github.com/liraa021/observability-stack/docs/runbooks/oom-killed.md"
+
+      - alert: KubeContainerCPUThrottlingHigh
+        expr: |
+          (sum(rate(container_cpu_cfs_throttled_periods_total[5m])) by (namespace, pod, container) / sum(rate(container_cpu_cfs_periods_total[5m])) by (namespace, pod, container)) > 0.25
+        for: 15m
+        labels:
+          severity: ticket
+          category: resource
+        annotations:
+          summary: "Container {{ $labels.namespace }}/{{ $labels.pod }}/{{ $labels.container }} CPU throttling > 25%"
+          description: "Container is being throttled. Consider increasing CPU limits."
+
+      - alert: KubeContainerMemoryUsageHigh
+        expr: |
+          (container_memory_working_set_bytes / container_spec_memory_limit_bytes) > 0.85
+        for: 15m
+        labels:
+          severity: warning
+          category: resource
+        annotations:
+          summary: "Container {{ $labels.namespace }}/{{ $labels.pod }}/{{ $labels.container }} memory usage > 85%"
+          description: "Memory usage at {{ $value | humanizePercentage }} of limit. Risk of OOM."
+
+  - name: kubernetes-nodes
+    interval: 30s
+    rules:
+      # ============================================================
+      # Node Health
+      # ============================================================
+      - alert: KubeNodeNotReady
+        expr: |
+          kube_node_status_condition{condition="Ready",status="true"} == 0
+        for: 15m
+        labels:
+          severity: page
+          category: node
+        annotations:
+          summary: "Node {{ $labels.node }} NotReady for 15m"
+          description: "Node has been NotReady for more than 15 minutes"
+          runbook_url: "https://github.com/liraa021/observability-stack/docs/runbooks/node-not-ready.md"
+
+      - alert: KubeNodeUnreachable
+        expr: |
+          kube_node_status_condition{condition="Ready",status="unknown"} == 1
+        for: 15m
+        labels:
+          severity: page
+          category: node
+        annotations:
+          summary: "Node {{ $labels.node }} unreachable (Unknown)"
+          description: "Node status is Unknown - likely network partition"
+
+      - alert: KubeNodeDiskPressure
+        expr: |
+          kube_node_status_condition{condition="DiskPressure",status="true"} == 1
+        for: 5m
+        labels:
+          severity: page
+          category: node
+        annotations:
+          summary: "Node {{ $labels.node }} DiskPressure"
+          description: "Node has disk pressure - free space critically low"
+          runbook_url: "https://github.com/liraa021/observability-stack/docs/runbooks/node-disk-pressure.md"
+
+      - alert: KubeNodeMemoryPressure
+        expr: |
+          kube_node_status_condition{condition="MemoryPressure",status="true"} == 1
+        for: 5m
+        labels:
+          severity: page
+          category: node
+        annotations:
+          summary: "Node {{ $labels.node }} MemoryPressure"
+          description: "Node has memory pressure - available memory critically low"
+
+      - alert: KubeNodePIDPressure
+        expr: |
+          kube_node_status_condition{condition="PIDPressure",status="true"} == 1
+        for: 5m
+        labels:
+          severity: page
+          category: node
+        annotations:
+          summary: "Node {{ $labels.node }} PIDPressure"
+          description: "Node has PID pressure - process limit reached"
+
+      # ============================================================
+      # Node Resources
+      # ============================================================
+      - alert: KubeNodeCPUUsageHigh
+        expr: |
+          (1 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) by (instance)) > 0.85
+        for: 15m
+        labels:
+          severity: warning
+          category: node
+        annotations:
+          summary: "Node {{ $labels.instance }} CPU usage > 85%"
+          description: "Node CPU usage at {{ $value | humanizePercentage }} for 15m"
+
+      - alert: KubeNodeMemoryUsageHigh
+        expr: |
+          (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) > 0.85
+        for: 15m
+        labels:
+          severity: warning
+          category: node
+        annotations:
+          summary: "Node {{ $labels.instance }} memory usage > 85%"
+          description: "Node memory usage at {{ $value | humanizePercentage }} for 15m"
+
+      - alert: KubeNodeDiskUsageHigh
+        expr: |
+          (node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}) < 0.15
+        for: 15m
+        labels:
+          severity: warning
+          category: node
+        annotations:
+          summary: "Node {{ $labels.instance }} disk usage > 85%"
+          description: "Root filesystem at {{ $value | humanizePercentage }} capacity"
+
+      - alert: KubeNodeFileDescriptorUsageHigh
+        expr: |
+          (node_filefd_allocated / node_filefd_maximum) > 0.8
+        for: 15m
+        labels:
+          severity: warning
+          category: node
+        annotations:
+          summary: "Node {{ $labels.instance }} file descriptor usage > 80%"
+          description: "File descriptor usage at {{ $value | humanizePercentage }}"
+
+  - name: kubernetes-control-plane
+    interval: 30s
+    rules:
+      # ============================================================
+      # API Server
+      # ============================================================
+      - alert: KubeAPIServerDown
+        expr: |
+          up{job="kubernetes-apiservers"} == 0
+        for: 1m
+        labels:
+          severity: page
+          category: control-plane
+        annotations:
+          summary: "Kubernetes API Server down"
+          description: "API server {{ $labels.instance }} is not responding"
+
+      - alert: KubeAPIServerHighLatency
+        expr: |
+          histogram_quantile(0.99, sum(rate(apiserver_request_duration_seconds_bucket[5m])) by (le, verb, resource)) > 1
+        for: 5m
+        labels:
+          severity: warning
+          category: control-plane
+        annotations:
+          summary: "API Server p99 latency > 1s"
+          description: "API server {{ $labels.verb }} {{ $labels.resource }} p99 latency is {{ $value | humanize }}s"
+
+      - alert: KubeAPIServerErrorsHigh
+        expr: |
+          sum(rate(apiserver_request_total{code=~"5.."}[5m])) by (instance) / sum(rate(apiserver_request_total[5m])) by (instance) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+          category: control-plane
+        annotations:
+          summary: "API Server 5xx error rate > 5%"
+          description: "API server {{ $labels.instance }} 5xx rate is {{ $value | humanizePercentage }}"
+
+      # ============================================================
+      # Scheduler
+      # ============================================================
+      - alert: KubeSchedulerDown
+        expr: |
+          up{job="kube-scheduler"} == 0
+        for: 1m
+        labels:
+          severity: page
+          category: control-plane
+        annotations:
+          summary: "Kube Scheduler down"
+          description: "Scheduler {{ $labels.instance }} is not responding"
+
+      - alert: KubeSchedulerPendingPodsHigh
+        expr: |
+          sum(kube_pod_status_phase{phase="Pending"}) by (namespace) > 10
+        for: 15m
+        labels:
+          severity: warning
+          category: control-plane
+        annotations:
+          summary: "High number of pending pods in {{ $labels.namespace }}"
+          description: "{{ $value | humanize }} pods pending for more than 15m"
+
+      # ============================================================
+      # Controller Manager
+      # ============================================================
+      - alert: KubeControllerManagerDown
+        expr: |
+          up{job="kube-controller-manager"} == 0
+        for: 1m
+        labels:
+          severity: page
+          category: control-plane
+        annotations:
+          summary: "Kube Controller Manager down"
+          description: "Controller manager {{ $labels.instance }} is not responding"
+
+  - name: kubernetes-etcd
+    interval: 30s
+    rules:
+      - alert: EtcdDown
+        expr: |
+          up{job="etcd"} == 0
+        for: 1m
+        labels:
+          severity: page
+          category: etcd
+        annotations:
+          summary: "etcd member down"
+          description: "etcd member {{ $labels.instance }} is not responding"
+
+      - alert: EtcdHighCommitLatency
+        expr: |
+          histogram_quantile(0.99, sum(rate(etcd_disk_wal_fsync_duration_seconds_bucket[5m])) by (le, instance)) > 0.5
+        for: 5m
+        labels:
+          severity: warning
+          category: etcd
+        annotations:
+          summary: "etcd commit latency p99 > 500ms"
+          description: "etcd member {{ $labels.instance }} WAL fsync p99 is {{ $value | humanize }}s"
+
+      - alert: EtcdMemberCountLow
+        expr: |
+          count(etcd_server_has_leader) < 3
+        for: 5m
+        labels:
+          severity: page
+          category: etcd
+        annotations:
+          summary: "etcd cluster member count < 3"
+          description: "Only {{ $value | humanize }} etcd members healthy"
+
+  - name: kubernetes-network
+    interval: 30s
+    rules:
+      - alert: KubeCNINotReady
+        expr: |
+          kube_node_status_condition{condition="NetworkUnavailable",status="true"} == 1
+        for: 5m
+        labels:
+          severity: page
+          category: network
+        annotations:
+          summary: "Node {{ $labels.node }} CNI not ready"
+          description: "CNI reports NetworkUnavailable on node"
+
+      - alert: KubeServiceEndpointsMissing
+        expr: |
+          count(kube_service_info) - count(kube_endpoint_info{endpoint!=""}) > 0
+        for: 15m
+        labels:
+          severity: warning
+          category: network
+        annotations:
+          summary: "Services without endpoints"
+          description: "{{ $value | humanize }} services have no ready endpoints"
+
+  - name: kubernetes-storage
+    interval: 30s
+    rules:
+      - alert: KubePersistentVolumeUsageHigh
+        expr: |
+          (kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes) > 0.85
+        for: 15m
+        labels:
+          severity: warning
+          category: storage
+        annotations:
+          summary: "PV {{ $labels.persistentvolumeclaim }} usage > 85%"
+          description: "PVC {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} at {{ $value | humanizePercentage }} capacity"
+
+      - alert: KubePersistentVolumeErrors
+        expr: |
+          kube_persistentvolume_status_phase{phase="Failed"} == 1
+        for: 0m
+        labels:
+          severity: page
+          category: storage
+        annotations:
+          summary: "PersistentVolume {{ $labels.persistentvolume }} Failed"
+          description: "PV is in Failed phase - data loss risk"

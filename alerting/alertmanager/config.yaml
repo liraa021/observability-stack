@@ -1,0 +1,182 @@
+# Alertmanager Configuration
+# Routes, Receivers, Inhibition Rules, Templates
+
+global:
+  resolve_timeout: 5m
+  smtp_smarthost: 'smtp.gmail.com:587'
+  smtp_from: 'alertmanager@example.com'
+  smtp_auth_username: 'alertmanager@example.com'
+  smtp_auth_password: '${SMTP_PASSWORD}'
+  smtp_require_tls: true
+
+  # Slack webhook (template)
+  # slack_api_url: 'https://hooks.slack.com/services/XXX/YYY/ZZZ'
+
+templates:
+  - '/etc/alertmanager/templates/*.tmpl'
+
+route:
+  group_by: ['alertname', 'cluster', 'service']
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  receiver: 'default'
+  routes:
+    # Critical alerts - page immediately
+    - match:
+        severity: page
+      receiver: 'pagerduty'
+      continue: true
+      group_wait: 0s
+      group_interval: 5m
+      repeat_interval: 1h
+
+    # Warning alerts - ticket
+    - match:
+        severity: ticket
+      receiver: 'slack-tickets'
+      group_wait: 5m
+      group_interval: 30m
+      repeat_interval: 12h
+
+    # Info alerts - log only
+    - match:
+        severity: info
+      receiver: 'slack-info'
+      group_wait: 15m
+      group_interval: 1h
+      repeat_interval: 24h
+
+    # SLO burn rate - special handling
+    - match:
+        slo: api-latency-p99
+      receiver: 'slo-team'
+      group_wait: 0s
+      group_interval: 5m
+      repeat_interval: 1h
+
+    # Kubernetes control plane - dedicated team
+    - match:
+        category: control-plane
+      receiver: 'platform-team'
+      group_wait: 0s
+      group_interval: 5m
+      repeat_interval: 1h
+
+    # Node issues - infra team
+    - match:
+        category: node
+      receiver: 'infra-team'
+      group_wait: 0s
+      group_interval: 5m
+      repeat_interval: 1h
+
+    # Storage issues - infra team
+    - match:
+        category: storage
+      receiver: 'infra-team'
+      group_wait: 0s
+      group_interval: 5m
+      repeat_interval: 1h
+
+# Inhibition rules - prevent alert storms
+inhibit_rules:
+  # Inhibit warning if critical firing for same alert
+  - source_match:
+      severity: 'page'
+    target_match:
+      severity: 'ticket'
+    equal: ['alertname', 'cluster', 'service']
+
+  # Inhibit info if warning firing
+  - source_match:
+      severity: 'ticket'
+    target_match:
+      severity: 'info'
+    equal: ['alertname', 'cluster', 'service']
+
+  # Inhibit node alerts if control plane down
+  - source_match:
+      alertname: 'KubeAPIServerDown'
+    target_match:
+      category: 'node'
+    equal: ['cluster']
+
+  # Inhibit workload alerts if node not ready
+  - source_match:
+      alertname: 'KubeNodeNotReady'
+    target_match:
+      category: 'workload'
+    equal: ['cluster', 'node']
+
+receivers:
+  - name: 'default'
+    email_configs:
+      - to: 'oncall@example.com'
+        send_resolved: true
+        headers:
+          subject: '[{{ .Status }}] {{ .GroupLabels.alertname }}'
+        html: '{{ template "email.default.html" . }}'
+
+  - name: 'pagerduty'
+    pagerduty_configs:
+      - service_key: '${PAGERDUTY_SERVICE_KEY}'
+        severity: critical
+        details:
+          firing: '{{ template "pagerduty.firing" . }}'
+          resolved: '{{ template "pagerduty.resolved" . }}'
+        send_resolved: true
+
+  - name: 'slack-tickets'
+    slack_configs:
+      - api_url: '${SLACK_WEBHOOK_URL}'
+        channel: '#alerts-tickets'
+        title: '[{{ .Status }}] {{ .GroupLabels.alertname }}'
+        text: '{{ template "slack.ticket" . }}'
+        send_resolved: true
+        icon_emoji: ':warning:'
+        username: 'Alertmanager'
+
+  - name: 'slack-info'
+    slack_configs:
+      - api_url: '${SLACK_WEBHOOK_URL}'
+        channel: '#alerts-info'
+        title: '[{{ .Status }}] {{ .GroupLabels.alertname }}'
+        text: '{{ template "slack.info" . }}'
+        send_resolved: true
+        icon_emoji: ':information_source:'
+        username: 'Alertmanager'
+
+  - name: 'slo-team'
+    slack_configs:
+      - api_url: '${SLACK_WEBHOOK_URL}'
+        channel: '#slo-alerts'
+        title: '[{{ .Status }}] SLO Burn Rate: {{ .GroupLabels.slo }}'
+        text: '{{ template "slack.slo" . }}'
+        send_resolved: true
+        icon_emoji: ':fire:'
+        username: 'SLO-Alert'
+    pagerduty_configs:
+      - service_key: '${PAGERDUTY_SLO_KEY}'
+        severity: critical
+        send_resolved: true
+
+  - name: 'platform-team'
+    slack_configs:
+      - api_url: '${SLACK_WEBHOOK_URL}'
+        channel: '#platform-alerts'
+        title: '[{{ .Status }}] Control Plane: {{ .GroupLabels.alertname }}'
+        text: '{{ template "slack.platform" . }}'
+        send_resolved: true
+        icon_emoji: ':gear:'
+        username: 'Platform-Alert'
+
+  - name: 'infra-team'
+    slack_configs:
+      - api_url: '${SLACK_WEBHOOK_URL}'
+        channel: '#infra-alerts'
+        title: '[{{ .Status }}] Infra: {{ .GroupLabels.alertname }}'
+        text: '{{ template "slack.infra" . }}'
+        send_resolved: true
+        icon_emoji: ':server:'
+        username: 'Infra-Alert'

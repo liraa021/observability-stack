@@ -1,398 +1,359 @@
-# Observability Stack — Grafana Stack (Mimir/Loki/Tempo/Pyroscope) + Prometheus + OpenTelemetry
+# Observability Stack
 
-[![Prometheus](https://img.shields.io/badge/Prometheus-2.52+-E6522C?logo=prometheus&logoColor=white)]()
-[![Grafana](https://img.shields.io/badge/Grafana-11.0+-F46800?logo=grafana&logoColor=white)]()
-[![Mimir](https://img.shields.io/badge/Mimir-Long_Term_Storage-000000?logo=grafana&logoColor=white)]()
-[![Loki](https://img.shields.io/badge/Loki-Log_Aggregation-000000?logo=grafana&logoColor=white)]()
-[![Tempo](https://img.shields.io/badge/Tempo-Distributed_Tracing-000000?logo=grafana&logoColor=white)]()
-[![Pyroscope](https://img.shields.io/badge/Pyroscope-Continuous_Profiling-000000?logo=grafana&logoColor=white)]()
-[![OpenTelemetry](https://img.shields.io/badge/OpenTelemetry-Collector-5C2D91?logo=opentelemetry&logoColor=white)]()
-[![Alertmanager](https://img.shields.io/badge/Alertmanager-Alerting-FF6F00?logo=prometheus&logoColor=white)]()
+[![Grafana](https://img.shields.io/badge/Grafana-10.4+-F46800?logo=grafana)](https://grafana.com/)
+[![Prometheus](https://img.shields.io/badge/Prometheus-2.48+-E6522C?logo=prometheus)](https://prometheus.io/)
+[![Loki](https://img.shields.io/badge/Loki-2.9+-00A3E0?logo=grafana)](https://grafana.com/oss/loki/)
+[![Tempo](https://img.shields.io/badge/Tempo-2.4+-00A3E0?logo=grafana)](https://grafana.com/oss/tempo/)
+[![OpenTelemetry](https://img.shields.io/badge/OpenTelemetry-1.24+-0069AD?logo=opentelemetry)](https://opentelemetry.io/)
+[![Build Status](https://github.com/liraa021/observability-stack/actions/workflows/ci.yml/badge.svg)](https://github.com/liraa021/observability-stack/actions)
+[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-> **Observabilidade Full-Stack production-ready** — Métricas (Prometheus/Mimir), Logs (Loki), Traces (Tempo), Profiles (Pyroscope), Alerting (Alertmanager), SLO/SLI Dashboards, Burn Rate Alerting, Trace-to-Logs Correlation, Profiling Contínuo. OpenTelemetry Collector como pipeline unificado.
+**Full-Stack Observability with Grafana Stack (Mimir/Loki/Tempo/Pyroscope), Prometheus, OpenTelemetry, SLO Burn Rate Alerting, Trace-Logs Correlation.**
 
----
+A production-ready, full-stack observability platform implementing the Grafana LGTM stack (Loki, Grafana, Tempo, Mimir) with Pyroscope for continuous profiling, OpenTelemetry for instrumentation, and SLO-based alerting with burn rate detection.
 
-## 🏗️ Arquitetura
+## ✨ Features
 
-```mermaid
-graph TB
-    subgraph APPS[Applications / Workloads]
-        APP1[App 1\n+ OTEL SDK]
-        APP2[App 2\n+ OTEL SDK]
-        APP3[App 3\n+ OTEL Auto-Instrument]
-        K8S[Kubernetes\nCluster Events]
-        INFRA[Infra\nNode Exporter, kube-state-metrics]
-    end
-    
-    subgraph OTEL[OpenTelemetry Collector\n(DaemonSet + Deployment)]
-        RECV[Receivers:\notlp, prometheus,\nkafka, k8s_events]
-        PROC[Processors:\nbatch, memory_limiter,\ntail_sampling, transform,\nresource, k8sattributes]
-        EXPORT[Exporters:\notlphttp (Mimir),\notlphttp (Tempo),\nloki, prometheusremotewrite]
-    end
-    
-    subgraph STORAGE[Storage Layer]
-        MIMIR[(Grafana Mimir\nMetrics - Long Term)]
-        LOKI[(Grafana Loki\nLogs - Structured)]
-        TEMPO[(Grafana Tempo\nTraces - Object Store)]
-        PYRO[(Grafana Pyroscope\nProfiles - Continuous)]
-        ALERT[Alertmanager\nAlert Routing]
-    end
-    
-    subgraph VIS[Visualization & Analysis]
-        GRAFANA[Grafana\nDashboards, Explore,\nSLO, Alerting, IRM]
-        PYROSCOPE_UI[Pyroscope UI\nFlame Graphs]
-    end
-    
-    APPS -->|OTLP/HTTP| OTEL
-    K8S -->|k8s_events| OTEL
-    INFRA -->|prometheus| OTEL
-    
-    OTEL -->|Metrics| MIMIR
-    OTEL -->|Logs| LOKI
-    OTEL -->|Traces| TEMPO
-    OTEL -->|Profiles| PYRO
-    
-    MIMIR -->|Query| GRAFANA
-    LOKI -->|Query| GRAFANA
-    TEMPO -->|Query| GRAFANA
-    PYRO -->|Query| PYROSCOPE_UI
-    PYRO -->|Query| GRAFANA
-    
-    MIMIR -->|Alert Rules| ALERT
-    LOKI -->|Alert Rules| ALERT
-    ALERT -->|Notify| PAGERDUTY[PagerDuty/Slack/Email]
+| Component | Version | Purpose |
+|---|---|---|
+| **Grafana** | 10.4+ | Visualization, dashboards, alerting, incident response |
+| **Mimir** | 2.12+ | Long-term metrics storage, multi-tenancy, ruler |
+| **Loki** | 2.9+ | Log aggregation, LogQL, structured metadata |
+| **Tempo** | 2.4+ | Distributed tracing, TraceQL, trace-to-logs correlation |
+| **Pyroscope** | 1.6+ | Continuous profiling, CPU/memory/lock profiling |
+| **Prometheus** | 2.48+ | Metrics collection, service discovery, Alertmanager |
+| **OpenTelemetry Collector** | 0.106+ | Vendor-neutral instrumentation, OTLP |
+| **Alertmanager** | 0.26+ | Alert routing, deduplication, inhibition, silencing |
+
+## 🏗️ Architecture
+
 ```
-
----
-
-## 📦 Componentes
-
-| Componente | Versão | Role | Deployment |
-|------------|--------|------|------------|
-| **Prometheus Operator** | 0.75+ | ServiceMonitors, PodMonitors, PrometheusRules, AlertmanagerConfig | Helm (kube-prometheus-stack) |
-| **Grafana Mimir** | 2.12+ | Métricas long-term, multi-tenant, HA, compactor, ruler | Helm (mimir-distributed) ou Grafana Cloud |
-| **Grafana Loki** | 3.0+ | Logs aggregation, structured metadata, index-free, boltdb-shipper | Helm (loki-distributed) |
-| **Grafana Tempo** | 2.5+ | Traces, TraceQL, Apache Parquet, object store (S3/GCS) | Helm (tempo-distributed) |
-| **Grafana Pyroscope** | 1.6+ | Continuous profiling, flame graphs, symbolication | Helm (pyroscope) |
-| **OpenTelemetry Collector** | 0.110+ | Pipeline unificado (receivers/processors/exporters) | DaemonSet + Deployment (Helm) |
-| **Grafana** | 11.0+ | Visualização, Explore, SLO, Alerting, IRM, Plugin Pyroscope | Helm (grafana) |
-| **Alertmanager** | 0.27+ | Deduplication, grouping, inhibition, silences, HA | Helm (kube-prometheus-stack) |
-| **Grafana Alloy** | 1.0+ | Substituto moderno do OTEL Collector + Promtail (opcional) | DaemonSet |
-
----
+┌─────────────────────────────────────────────────────────────────┐
+                    Applications                                   
+│  ┌─────────┐  ┌─────────┐  ┌─────────┐  ┌─────────┐            │
+│  │  App 1  │  │  App 2  │  │  App 3  │  │  ...    │            │
+│  │ (OTel)  │  │ (OTel)  │  │ (OTel)  │  │ (OTel)  │            │
+│  └────┬────┘  └────┬────┘  └────┬────┘  └────┬────┘            │
+└───────┼────────────┼────────────┼────────────┼──────────────────┘
+        │            │            │            │
+        ▼            ▼            ▼            ▼
+┌─────────────────────────────────────────────────────────────────┐
+                    OpenTelemetry Collector                         
+│  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐              │
+│  │  Receivers  │  │ Processors  │  │  Exporters  │              │
+│  │  (OTLP,     │  │  (batch,    │  │  (Mimir,    │              │
+│  │   Prom,     │  │   memory_   │  │   Loki,     │              │
+│  │   Zipkin)   │  │   limiter,  │  │   Tempo,    │              │
+│  │             │  │   transform)│  │   Pyroscope)│              │
+│  └─────────────┘  └─────────────┘  └─────────────┘              │
+└─────────────────────────────────────────────────────────────────┘
+        │                    │                    │
+        ▼                    ▼                    ▼
+┌─────────────────────────────────────────────────────────────────┐
+                    Storage & Analysis                              
+│  ┌─────────┐  ┌─────────┐  ┌─────────┐  ┌─────────┐            │
+│  │ Mimir   │  │  Loki   │  │ Tempo   │  │Pyroscope│            │
+│  │(Metrics)│  │ (Logs)  │  │(Traces) │  │(Profiles)           │
+│  └────┬────┘  └────┬────┘  └────┬────┘  └────┬────┘            │
+└───────┼────────────┼────────────┼────────────┼──────────────────┘
+        │            │            │            │
+        ▼            ▼            ▼            ▼
+┌─────────────────────────────────────────────────────────────────┐
+                    Visualization & Alerting                       
+│  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐              │
+│  │  Grafana    │  │ Alertmanager│  │  SLO/Error  │              │
+│  │  Dashboards │  │  (Routing,  │  │  Budgeting  │              │
+│  │  (LGTM)     │  │  Inhibition)│  │  (Burn Rate)│              │
+│  └─────────────┘  └─────────────┘  └─────────────┘              │
+└─────────────────────────────────────────────────────────────────┘
+```
 
 ## 🚀 Quick Start
 
-### 1. Local (Kind + Helm)
+### Prerequisites
+
+- Kubernetes 1.28+ cluster
+- Helm 3.13+, kubectl, kustomize
+- Cloud provider credentials (for cloud storage backends)
+
+### Deploy with Helm
+
 ```bash
+# 1. Clone repository
 git clone https://github.com/liraa021/observability-stack.git
 cd observability-stack
 
-# Cria cluster Kind
-kind create cluster --config=local/kind-config.yaml
+# 2. Configure values for your environment
+cp production/values.yaml.example production/values.yaml
+# Edit: storage backends, retention, ingress, TLS
 
-# Instala stack completa (ordem importa)
-helm repo add grafana https://grafana.github.io/helm-charts
-helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+# 3. Deploy OpenTelemetry Collector (first)
 helm repo add open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts
-helm repo update
+helm upgrade --install otel-collector open-telemetry/opentelemetry-collector \
+  -f production/values/otel-collector.yaml \
+  -n observability --create-namespace
 
-# 1. Prometheus Operator + Alertmanager + Grafana (base)
-helm upgrade --install kps prometheus-community/kube-prometheus-stack \
-  -n monitoring --create-namespace \
-  -f local/values/kube-prometheus-stack.yaml
+# 4. Deploy Grafana Stack (LGTM)
+helm repo add grafana https://grafana.github.io/helm-charts
+helm upgrade --install lgtm grafana/lgtm-distributed \
+  -f production/values/lgtm.yaml \
+  -n observability
 
-# 2. Mimir (metrics long-term)
-helm upgrade --install mimir grafana/mimir-distributed \
-  -n monitoring \
-  -f local/values/mimir.yaml
-
-# 3. Loki (logs)
-helm upgrade --install loki grafana/loki-distributed \
-  -n monitoring \
-  -f local/values/loki.yaml
-
-# 4. Tempo (traces)
-helm upgrade --install tempo grafana/tempo-distributed \
-  -n monitoring \
-  -f local/values/tempo.yaml
-
-# 5. Pyroscope (profiles)
+# 5. Deploy Pyroscope
+helm repo add pyroscope https://grafana.github.io/pyroscope-helm-chart
 helm upgrade --install pyroscope grafana/pyroscope \
-  -n monitoring \
-  -f local/values/pyroscope.yaml
+  -f production/values/pyroscope.yaml \
+  -n observability
 
-# 6. OpenTelemetry Collector
-helm upgrade --install otel open-telemetry/opentelemetry-collector \
-  -n monitoring \
-  -f local/values/otel-collector.yaml
-
-# 7. Grafana (dashboards, datasources, alerting)
-helm upgrade --install grafana grafana/grafana \
-  -n monitoring \
-  -f local/values/grafana.yaml
+# 6. Deploy Alertmanager & Rules
+kubectl apply -k production/alerting/
 ```
 
-### 2. Produção (EKS + Grafana Cloud ou Self-Hosted)
+### Local Development
+
 ```bash
-# Opção A: Grafana Cloud (managed) — recomendado para maioria
-# 1. Cria stack no Grafana Cloud → pega tokens
-# 2. Configura values com remote_write para Mimir/Loki/Tempo/Pyroscope Cloud
-# 3. Deploy apenas: Prometheus Operator + OTEL Collector + Grafana (dashboards)
+# Start local stack with Docker Compose
+cd local
+docker compose up -d
 
-# Opção B: Self-Hosted em EKS (EC2/ECS/EKS Fargate)
-# 1. Provisiona: S3 buckets (Mimir, Loki, Tempo, Pyroscope), IAM roles (IRSA)
-# 2. Deploy via Helm com values de produção (replicas, resources, persistence)
-# 3. Configura: Cert-Manager + Ingress (ALB/NLB) + External-DNS para endpoints
+# Access Grafana: http://localhost:3000 (admin/admin)
+# Access Tempo: http://localhost:3200
+# Access Loki: http://localhost:3100
+# Access Mimir: http://localhost:9009
+# Access Pyroscope: http://localhost:4040
 ```
 
-### 3. Estrutura de Diretórios
+## 📁 Project Structure
+
 ```
 observability-stack/
-├── local/                      # Valores para desenvolvimento local (Kind)
-│   ├── kind-config.yaml
-│   └── values/
-│       ├── kube-prometheus-stack.yaml
-│       ├── mimir.yaml
-│       ├── loki.yaml
-│       ├── tempo.yaml
-│       ├── pyroscope.yaml
-│       ├── otel-collector.yaml
-│       └── grafana.yaml
-├── production/                 # Valores para produção (EKS/Grafana Cloud)
-│   ├── values/
-│   │   ├── kube-prometheus-stack.yaml
-│   │   ├── mimir.yaml
-│   │   ├── loki.yaml
-│   │   ├── tempo.yaml
-│   │   ├── pyroscope.yaml
-│   │   ├── otel-collector.yaml
-│   │   └── grafana.yaml
-│   └── terraform/              # Infra: S3 buckets, IAM roles, VPC endpoints
-├── dashboards/                 # Dashboards Grafana (JSON + Grafonnet/Jsonnet)
-│   ├── slo/
-│   │   ├── kubernetes-slo.jsonnet
-│   │   ├── application-slo.jsonnet
-│   │   └── business-slo.jsonnet
-│   ├── infrastructure/
-│   │   ├── kubernetes-cluster.json
-│   │   ├── node-exporter.json
-│   │   └── network.json
-│   ├── application/
-│   │   ├── golden-signals.json
-│   │   ├── RED-metrics.json
-│   │   └── USE-metrics.json
-│   ├── logs/
-│   │   ├── loki-logs-explore.json
-│   │   └── error-patterns.json
-│   ├── traces/
-│   │   ├── tempo-trace-explore.json
-│   │   └── service-map.json
-│   └── profiles/
-│       └── pyroscope-flamegraphs.json
-├── alerting/                   # Alertas (PrometheusRule + AlertmanagerConfig)
-│   ├── rules/
-│   │   ├── slo-burn-rate.yaml      # SLO-based alerting (multi-window, multi-burn-rate)
-│   │   ├── kubernetes.yaml         # K8s: pod crashloop, oomkill, cpu/mem pressure
-│   │   ├── node.yaml               # Node: disk, cpu, memory, network
-│   │   ├── application.yaml        # App: latency, error rate, throughput
-│   │   ├── logs.yaml               # Logs: error rate, exception spikes
-│   │   └── traces.yaml             # Traces: error rate, latency p99
-│   ├── alertmanager/
-│   │   ├── config.yaml             # Routes, receivers, inhibition, templates
-│   │   └── templates/              # Go templates para notificações
-│   └── runbooks/                   # Runbooks vinculados a alertas (markdown)
-├── otel-collector/             # Configuração OTEL Collector (config.yaml + pipeline)
-│   ├── config.yaml
-│   ├── pipelines/
-│   │   ├── metrics.yaml
-│   │   ├── logs.yaml
-│   │   ├── traces.yaml
-│   │   └── profiles.yaml
-│   └── processors/
-│       ├── k8sattributes.yaml
-│       ├── transform.yaml
-│       ├── tailsampling.yaml
-│       └── memorylimiter.yaml
 ├── .github/
 │   └── workflows/
-│       ├── validate.yml          # Helm lint, kubeconform, yaml lint, jsonnet fmt
-│       ├── deploy-staging.yml    # Deploy para staging (Helm + Kustomize)
-│       ├── deploy-prod.yml       # Deploy para prod (manual approval)
-│       ├── dashboard-sync.yml    # Sync dashboards para Grafana (API)
-│       ├── alert-test.yml        # Testa regras de alerta (promtool test rules)
-│       └── chaos-validation.yml  # Litmus chaos experiments para validar observabilidade
+│       ├── ci.yml              # CI for configs, dashboards
+│       └── validate.yml        # Yamllint, promtool, grafana-toolkit
+├── alerting/
+│   ├── alertmanager/
+│   │   ├── config.yaml
+│   │   └── templates/
+│   └── rules/
+│       ├── kubernetes.yaml
+│       ├── slo-burn-rate.yaml
+│       ├── infrastructure.yaml
+│       └── application.yaml
+├── dashboards/
+│   ├── application/
+│   │   ├── golden-signals.json
+│   │   ├── kubernetes-overview.json
+│   │   └── service-mesh.json
+│   ├── infrastructure/
+│   │   ├── node-exporter.json
+│   │   ├── cadvisor.json
+│   │   └── network.json
+│   ├── logs/
+│   │   ├── log-volume.json
+│   │   └── error-rate.json
+│   ├── traces/
+│   │   ├── service-map.json
+│   │   └── latency-heatmap.json
+│   ├── profiles/
+│   │   ├── cpu-profile.json
+│   │   └── memory-profile.json
+│   └── slo/
+│       ├── error-budget.json
+│       └── burn-rate.json
 ├── docs/
-│   ├── architecture.md
-│   ├── slo-guide.md
-│   ├── trace-correlation.md
-│   ├── profiling-guide.md
 │   └── runbooks/
-└── renovate.json
+├── local/
+│   ├── docker-compose.yaml
+│   └── values/
+├── otel-collector/
+│   ├── config.yaml
+│   └── pipelines/
+├── production/
+│   ├── terraform/              # Cloud storage backends
+│   ├── values/
+│   │   ├── lgtm.yaml
+│   │   ├── otel-collector.yaml
+│   │   └── pyroscope.yaml
+│   └── values.yaml.example
+├── otel-collector/
+│   ├── config.yaml
+│   └── pipelines/
+├── .yamllint.yaml
+├── renovate.json
+└── README.md
 ```
 
----
-
-## 🎯 SLO/SLI & Burn Rate Alerting
-
-### Definição de SLO (Service Level Objective)
-```yaml
-# Exemplo: Latência p99 < 500ms para 99.9% das requests (30d rolling)
-apiVersion: monitoring.grafana.com/v1alpha1
-kind: SLO
-metadata:
-  name: api-latency-p99
-spec:
-  target: 0.999
-  window: 30d
-  sli:
-    events:
-      good:
-        - metric: 'histogram_quantile(0.99, sum(rate(http_request_duration_seconds_bucket{handler=~"api.*"}[5m])) by (le))'
-          threshold: 0.5
-      total:
-        - metric: 'sum(rate(http_requests_total{handler=~"api.*"}[5m]))'
-```
-
-### Multi-Window, Multi-Burn-Rate Alerting (Google SRE)
-```promql
-# Alerta: Burn rate alto (2% do error budget em 1h) — Page
-- alert: HighBurnRate1h
-  expr: |
-    (
-      (1 - slo:ratio:30d) / (1 - 0.999)
-    ) > 2
-    and
-    (
-      (1 - slo:ratio:1h) / (1 - 0.999)
-    ) > 2
-  for: 2m
-  labels:
-    severity: page
-    slo: api-latency-p99
-  annotations:
-    summary: "High burn rate (1h window) for {{ $labels.service }}"
-    runbook_url: "https://github.com/liraa021/observability-stack/docs/runbooks/high-burn-rate.md"
-
-# Alerta: Burn rate médio (10% do error budget em 6h) — Ticket
-- alert: MediumBurnRate6h
-  expr: |
-    (
-      (1 - slo:ratio:30d) / (1 - 0.999)
-    ) > 10
-    and
-    (
-      (1 - slo:ratio:6h) / (1 - 0.999)
-    ) > 10
-  for: 15m
-  labels:
-    severity: ticket
-    slo: api-latency-p99
-```
-
----
-
-## 🔗 Trace-to-Logs Correlation
+## 🔥 SLO-Based Alerting with Burn Rate
 
 ```yaml
-# OTEL Collector: Adiciona trace_id/span_id aos logs (processor transform)
+# alerting/rules/slo-burn-rate.yaml
+groups:
+  - name: slo-burn-rate
+    rules:
+      # Fast burn (2% error budget consumed in 1h)
+      - alert: SLOFastBurn
+        expr: |
+          (
+            sum(rate(http_requests_total{status=~"5.."}[1h]))
+            /
+            sum(rate(http_requests_total[1h]))
+          ) > 0.02
+        for: 5m
+        labels:
+          severity: critical
+          slo: availability
+        annotations:
+          summary: "Fast burn rate detected for {{ $labels.service }}"
+          description: "Error budget burning at {{ humanizePercentage $value }} per hour"
+          runbook_url: "https://runbooks.example.com/slo-fast-burn"
+
+      # Slow burn (5% error budget consumed in 6h)
+      - alert: SLOSlowBurn
+        expr: |
+          (
+            sum(rate(http_requests_total{status=~"5.."}[6h]))
+            /
+            sum(rate(http_requests_total[6h]))
+          ) > 0.05
+        for: 30m
+        labels:
+          severity: warning
+          slo: availability
+        annotations:
+          summary: "Slow burn rate detected for {{ $labels.service }}"
+          description: "Error budget burning at {{ humanizePercentage $value }} per 6 hours"
+          runbook_url: "https://runbooks.example.com/slo-slow-burn"
+```
+
+## 📊 Dashboards Included
+
+| Category | Dashboards |
+|---|---|
+| **Application** | Golden Signals, RED Method, Kubernetes Overview, Service Mesh |
+| **Infrastructure** | Node Exporter, cAdvisor, Network, Disk, CPU/Memory |
+| **Logs** | Log Volume, Error Rate, Log Latency, Structured Logs |
+| **Traces** | Service Map, Latency Heatmap, Trace Duration, Error Traces |
+| **Profiles** | CPU Profile, Memory Profile, Lock Profile, Goroutine Profile |
+| **SLO** | Error Budget, Burn Rate, SLO Compliance, Multi-window |
+
+## 🔧 OpenTelemetry Collector Config
+
+```yaml
+# otel-collector/config.yaml
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+  prometheus:
+    config:
+      scrape_configs:
+        - job_name: 'kubernetes-pods'
+          kubernetes_sd_configs:
+            - role: pod
+  zipkin:
+    endpoint: 0.0.0.0:9411
+
 processors:
-  transform/logs:
-    log_statements:
-      - context: log
+  batch:
+    timeout: 10s
+    send_batch_size: 1000
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 1000
+  transform:
+    error_mode: ignore
+    trace_statements:
+      - context: span
         statements:
-          - set(attributes["trace_id"], trace_id)
-          - set(attributes["span_id"], span_id)
-          - set(attributes["trace_flags"], trace_flags)
+          - set(attributes["deployment.environment"], "production")
 
-# Loki: Indexa trace_id como label estruturado
-# Grafana: Link automático Trace → Logs (via trace_id)
-# Tempo: TraceQL query por trace_id → mostra spans + logs correlacionados
+exporters:
+  prometheus:
+    endpoint: "0.0.0.0:9090"
+  prometheusremotewrite:
+    endpoint: "http://mimir:9009/api/v1/push"
+  loki:
+    endpoint: "http://loki:3100/loki/api/v1/push"
+  tempo:
+    endpoint: "tempo:4317"
+    insecure: true
+  pyroscope:
+    endpoint: "http://pyroscope:4040"
+  logging:
+    loglevel: debug
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp, zipkin]
+      processors: [batch, memory_limiter, transform]
+      exporters: [tempo, logging]
+    metrics:
+      receivers: [otlp, prometheus]
+      processors: [batch, memory_limiter, transform]
+      exporters: [prometheusremotewrite, prometheus]
+    logs:
+      receivers: [otlp]
+      processors: [batch, memory_limiter, transform]
+      exporters: [loki, logging]
+    profiles:
+      receivers: [otlp]
+      processors: [batch, memory_limiter]
+      exporters: [pyroscope]
 ```
 
----
+## 🔐 Alertmanager Configuration
 
-## 📊 Dashboards Principais (Grafonnet/Jsonnet)
+```yaml
+# alerting/alertmanager/config.yaml
+global:
+  resolve_timeout: 5m
 
-| Dashboard | Descrição | SLI/SLO |
-|-----------|-----------|---------|
-| **Kubernetes Cluster SLO** | API server latency, scheduler, controller manager, etcd | Availability, Latency |
-| **Application Golden Signals** | Latency, Traffic, Errors, Saturation (RED) por serviço | Latency, Error Rate, Throughput |
-| **Node/Infrastructure USE** | Utilization, Saturation, Errors por node (CPU, Mem, Disk, Net) | Saturation, Errors |
-| **Log Error Patterns** | Top errors por serviço, exception trends, structured logs | Error Rate |
-| **Trace Service Map** | Dependências, latência p50/p95/p99, error rate por edge | Latency, Error Rate |
-| **Continuous Profiling** | CPU/Memory/Block/Goroutine flame graphs, diff entre deploys | Saturation, Performance |
+route:
+  group_by: ['alertname', 'cluster', 'service']
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  receiver: 'default'
+  routes:
+    - match:
+        severity: critical
+      receiver: 'pagerduty'
+      continue: true
+    - match:
+        severity: warning
+      receiver: 'slack'
 
----
-
-## 🧪 Validação & Testes
-
-```bash
-# 1. Helm lint + template
-helm lint production/values/
-helm template release production/values/ --debug
-
-# 2. Kubeconform (schema validation)
-kubeconform -strict -ignore-missing-schemas production/values/**/*.yaml
-
-# 3. Promtool test rules (alertas)
-promtool test rules alerting/rules/*.yaml
-
-# 4. Jsonnet fmt + lint
-jsonnet fmt -i dashboards/**/*.jsonnet
-
-# 5. OTEL Collector config validation
-otelcol-contrib --config=otel-collector/config.yaml --dry-run
-
-# 6. Chaos Engineering (Litmus) — valida se alertas disparam
-kubectl apply -f chaos/pod-kill-experiment.yaml
-# Verifica: alerta "PodCrashLoop" disparou? Runbook linkado?
+receivers:
+  - name: 'default'
+    slack_configs:
+      - api_url: '<SLACK_WEBHOOK>'
+        channel: '#alerts'
+        send_resolved: true
+    pagerduty_configs:
+      - service_key: '<PAGERDUTY_KEY>'
+        severity: critical
 ```
 
----
+## 📄 License
 
-## 📈 Métricas de Sucesso da Observabilidade
+MIT License - see [LICENSE](LICENSE) for details.
 
-| Métrica | Target | Medição |
-|---------|--------|---------|
-| **MTTD** (Mean Time to Detect) | < 2 min | Tempo do incidente → alerta disparado |
-| **MTTA** (Mean Time to Acknowledge) | < 5 min | Alerta → ACK no PagerDuty/Slack |
-| **MTTR** (Mean Time to Resolve) | < 30 min | ACK → Resolução (incident closed) |
-| **Alert Noise** | < 10% false positives | Alertas fired vs. incidentes reais |
-| **Dashboard Adoption** | > 80% serviços cobertos | Serviços com dashboard SLO ativo |
-| **Trace Coverage** | > 95% requests traced | Spans exported / Total requests |
-| **Log Structured %** | > 90% JSON logs | Structured logs / Total log lines |
+## 👤 Author
 
----
+**Rodrigo Lira** — Cloud Engineer | Platform Engineer | SRE
+- LinkedIn: [linkedin.com/in/liraa021](https://linkedin.com/in/liraa021)
+- Email: rodrigolira94@gmail.com
+- GitHub: [@liraa021](https://github.com/liraa021)
 
-## 📚 Documentação
+## 🙏 Acknowledgments
 
-- [Arquitetura](docs/architecture.md)
-- [Guia de SLO/SLI](docs/slo-guide.md)
-- [Correlação Trace-Logs](docs/trace-correlation.md)
-- [Profiling Contínuo](docs/profiling-guide.md)
-- [Runbooks](docs/runbooks/)
-
----
-
-## 🤝 Contribuindo
-
-```bash
-# 1. Adiciona dashboard (Jsonnet) em dashboards/
-# 2. Adiciona regra de alerta em alerting/rules/
-# 3. Atualiza OTEL Collector config se novo signal
-# 4. Testa local (kind) + valida alertas
-# 5. PR com screenshots do dashboard + runbook
-```
-
----
-
-## 📄 Licença
-
-MIT — veja [LICENSE](LICENSE).
-
----
-
-> **Mantido por [Rodrigo Lira](https://github.com/liraa021)** — Cloud DevSecOps Engineer.  
-> *Issues e PRs bem-vindos. Para dúvidas de observabilidade, abra Discussion.*
+- [Grafana Labs](https://grafana.com/) — LGTM Stack
+- [OpenTelemetry](https://opentelemetry.io/) — Vendor-neutral instrumentation
+- [Prometheus](https://prometheus.io/) — Monitoring and alerting
+- [kubernetes-mixin](https://github.com/kubernetes-monitoring/kubernetes-mixin) — Dashboards and rules
+- [kube-prometheus-stack](https://github.com/prometheus-community/helm-charts) — Inspiration
